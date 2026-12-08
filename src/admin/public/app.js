@@ -195,10 +195,41 @@ function renderEvolutionChoices(current) {
   select.value = current ?? '';
 }
 function showTab(tab) {
-  const service = tab === 'service';
-  $('service-view').hidden = !service; $('evolution-view').hidden = service;
-  $('service-tab').classList.toggle('active', service); $('evolution-tab').classList.toggle('active', !service);
-  $('service-tab').setAttribute('aria-selected', String(service)); $('evolution-tab').setAttribute('aria-selected', String(!service));
+  for (const name of ['service', 'evolution', 'metrics']) {
+    const active = name === tab;
+    $(`${name}-view`).hidden = !active;
+    $(`${name}-tab`).classList.toggle('active', active);
+    $(`${name}-tab`).setAttribute('aria-selected', String(active));
+  }
+}
+const metricsDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+async function loadMetrics() {
+  $('metrics-results').hidden = true;
+  $('metrics-rows').replaceChildren();
+  $('metrics-status').textContent = 'Carregando métricas…';
+  try {
+    const { data } = await api(`metrics?days=${$('metrics-period').value}`);
+    const rows = data.companies.map(company => {
+      const row = document.createElement('tr');
+      const title = document.createElement('th');
+      title.scope = 'row';
+      title.textContent = company.enabled ? company.displayName : `${company.displayName} · desativada`;
+      row.append(title);
+      const lastSent = company.lastSentAt === null ? 'Sem envio registrado' : metricsDate.format(company.lastSentAt);
+      for (const value of [company.completed, company.failed, company.uncertain, lastSent]) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      return row;
+    });
+    $('metrics-rows').replaceChildren(...rows);
+    $('metrics-results').hidden = rows.length === 0;
+    $('metrics-status').textContent = rows.length ? '' : 'Nenhuma distribuidora configurada.';
+  } catch (error) {
+    $('metrics-status').textContent = 'Não foi possível carregar as métricas.';
+    throw error;
+  }
 }
 const evolutionStateLabel = value => ({ open: 'Conectada', connecting: 'Conectando', close: 'Desconectada', refused: 'Conexão recusada', unknown: 'Estado desconhecido' })[value] ?? `Estado: ${value}`;
 async function loadEvolutionInstances() {
@@ -211,7 +242,7 @@ async function loadEvolutionInstances() {
 }
 function renderEvolutionInstances(instances) {
   const container = $('evolution-instances'); container.replaceChildren();
-  if (!instances.length) { const empty = document.createElement('p'); empty.textContent = 'A Evolution não retornou instâncias.'; container.append(empty); return; }
+  if (!instances.length) { const empty = document.createElement('p'); empty.textContent = 'Nenhuma instância do projeto encontrada na Evolution.'; container.append(empty); return; }
   const value = (parent, label, content) => {
     const cell = document.createElement('div'); const term = document.createElement('dt'); const description = document.createElement('dd');
     term.textContent = label; description.textContent = content || '—'; cell.append(term, description); parent.append(cell);
@@ -305,6 +336,8 @@ $('toggle-company').addEventListener('click', () => {
 $('editor').addEventListener('input', () => { $('image-settings').hidden = $('messageFormat').value !== 'image'; $('prefilled-settings').hidden = $('messageFormat').value === 'vcard'; $('prefilledText').required = $('includePrefilledText').checked && $('messageFormat').value !== 'vcard'; $('preview-state').textContent = 'Prévia desatualizada'; status(dirty() ? 'Há alterações não salvas.' : ''); });
 $('preview-button').addEventListener('click', () => void run(preview));
 $('service-tab').addEventListener('click', () => showTab('service'));
+$('metrics-tab').addEventListener('click', () => { showTab('metrics'); void run(loadMetrics); });
+$('metrics-period').addEventListener('change', () => void run(loadMetrics));
 $('evolution-tab').addEventListener('click', () => { showTab('evolution'); void run(loadEvolutionInstances); });
 $('refresh-evolution').addEventListener('click', () => void run(loadEvolutionInstances));
 $('configure-evolution-webhooks').addEventListener('click', () => void run(async () => {

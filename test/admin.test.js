@@ -33,6 +33,32 @@ test('login, sessão, CSRF, edição, prévia, expiração e logout', async () =
     const cookie = result.headers['set-cookie'].split(';')[0];
     const csrf = result.json().csrf;
     const headers = { cookie, origin, 'x-csrf-token': csrf };
+    assert.equal((await app.inject('/admin/api/metrics')).statusCode, 401);
+    assert.equal((await app.inject({ url: '/admin/api/metrics?days=8', headers })).statusCode, 400);
+    const day = 86_400_000;
+    for (const [messageId, age, status, selectionId] of [
+      ['recent', 1, 'sent'],
+      ['older', 12, 'sent'],
+      ['choice', 1, 'sent', 'agent-1'],
+      ['uncertain', 2, 'ambiguous'],
+      ['failed', 2, 'failed'],
+      ['retry', 1, 'failed']
+    ]) {
+      const contact = '5511977777777';
+      state.enqueue({ instance: 'alfa', messageId, contact, selectionId });
+      const event = { instance: 'alfa', message_id: messageId, contact, selection_id: selectionId, attempts: messageId === 'retry' ? 1 : 3 };
+      const occurredAt = time - age * day;
+      if (status === 'failed') state.failed(event, 'test_failure', occurredAt);
+      else state[status](event, occurredAt);
+    }
+    const metrics = async days => {
+      const response = await app.inject({ url: `/admin/api/metrics?days=${days}`, headers });
+      assert.equal(response.statusCode, 200);
+      return response.json().companies;
+    };
+    const summary = { instance: 'alfa', displayName: 'Alfa', enabled: true, completed: 1, failed: 1, uncertain: 1, lastSentAt: -day };
+    assert.deepEqual(await metrics(7), [summary]);
+    assert.deepEqual(await metrics(30), [{ ...summary, completed: 2 }]);
     assert.equal((await app.inject({ method: 'PUT', url: '/admin/api/companies/alfa/status', headers: { origin }, payload: { enabled: false } })).statusCode, 401);
     const uploadPath = '/admin/api/companies/alfa/image-upload';
     const imageBody = { mimeType: 'image/jpeg', data: (await readFile(new URL('../src/admin/public/example-banner.jpg', import.meta.url))).toString('base64') };
@@ -166,15 +192,23 @@ test('login, sessão, CSRF, edição, prévia, expiração e logout', async () =
 test('aba Evolution protege operações e retorna campos permitidos para instâncias', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'panel-evolution-'));
   const path = join(dir, 'config.json');
-  const company = { instance: 'alfa', displayName: 'Alfa', enabled: true, welcomeText: 'Olá', closingText: '', prefilledText: 'Oi', agents: [{ label: 'Atendente', phoneE164: '5511988887777' }] };
+  const company = { instance: 'Teste', displayName: 'Alfa', enabled: false, welcomeText: 'Olá', closingText: '', prefilledText: 'Oi', agents: [{ label: 'Atendente', phoneE164: '5511988887777' }] };
   await writeFile(path, JSON.stringify({ schemaVersion: 1, defaultCooldownHours: 24, companies: [company] }));
   const config = createConfigStore(path, { info() {}, error() {} });
   await config.reload();
   const state = createState(join(dir, 'state.sqlite'));
   const calls = [];
+  const rows = [
+    { id: 'id-1', name: 'Teste', connectionStatus: 'open', integration: 'WHATSAPP-BAILEYS', token: 'instance-token', secretField: 'private-field' },
+    { id: 'external-id', name: 'Externa', token: 'external-token' }
+  ];
   const evolution = {
-    instances: async key => { calls.push(['instances', key]); return [{ id: 'id-1', name: 'Teste', connectionStatus: 'open', integration: 'WHATSAPP-BAILEYS', token: 'instance-token', secretField: 'private-field' }]; },
-    createInstance: async (body, key) => { calls.push(['create', key, body]); return { instance: { instanceName: body.instanceName }, qrcode: { base64: 'aGVsbG8=' } }; },
+    instances: async key => { assert.equal(key, 'global-secret'); return rows; },
+    createInstance: async (body, key) => {
+      calls.push(['create', key, body]);
+      rows.push({ id: 'new-id', name: body.instanceName });
+      return { instance: { instanceName: body.instanceName, instanceId: 'new-id' }, qrcode: { base64: 'aGVsbG8=' } };
+    },
     setWebhook: async (name, key, body) => { calls.push(['webhook', key, name, body]); },
     connect: async (name, key) => { calls.push(['connect', key, name]); return { base64: 'aGVsbG8=' }; },
     restart: async (name, key) => { calls.push(['restart', key, name]); },
@@ -192,6 +226,7 @@ test('aba Evolution protege operações e retorna campos permitidos para instân
     const list = await app.inject({ url: '/admin/api/evolution/instances', headers });
     assert.equal(list.statusCode, 200);
     assert.equal(list.headers['cache-control'], 'no-store');
+    assert.deepEqual(list.json().instances.map(item => item.name), ['Teste']);
     assert.equal(list.json().instances[0].token, 'instance-token');
     assert.equal(JSON.stringify(list.json()).includes('secretField'), false);
     const configured = await app.inject({ method: 'POST', url: '/admin/api/evolution/webhooks/configure', headers, payload: {} });
@@ -201,19 +236,29 @@ test('aba Evolution protege operações e retorna campos permitidos para instân
     assert.equal(created.statusCode, 200);
     assert.equal(created.json().qrCode, 'data:image/png;base64,aGVsbG8=');
     assert.equal(created.json().webhookConfigured, true);
+    const listInstances = async () => (await app.inject({ url: '/admin/api/evolution/instances', headers })).json().instances.map(item => item.name);
+    assert.deepEqual(await listInstances(), ['Teste', 'Nova']);
     for (const action of ['connect', 'restart', 'logout']) {
+      const external = await app.inject({ method: 'POST', url: `/admin/api/evolution/instances/Externa/${action}`, headers, payload: {} });
+      assert.equal(external.statusCode, 404);
       const result = await app.inject({ method: 'POST', url: `/admin/api/evolution/instances/Teste/${action}`, headers, payload: {} });
       assert.equal(result.statusCode, 200);
     }
-    const deleted = await app.inject({ method: 'DELETE', url: '/admin/api/evolution/instances/Teste', headers, payload: {} });
+    const external = await app.inject({ method: 'DELETE', url: '/admin/api/evolution/instances/Externa', headers, payload: {} });
+    assert.equal(external.statusCode, 404);
+    rows.at(-1).id = 'replacement-id';
+    assert.deepEqual(await listInstances(), ['Teste']);
+    rows.at(-1).id = 'new-id';
+    const deleted = await app.inject({ method: 'DELETE', url: '/admin/api/evolution/instances/Nova', headers, payload: {} });
     assert.equal(deleted.statusCode, 200);
+    assert.deepEqual(await listInstances(), ['Teste']);
     assert.deepEqual(calls.map(call => call.slice(0, 2)), [
-      ['instances', 'global-secret'], ['instances', 'global-secret'], ['webhook', 'global-secret'], ['create', 'global-secret'], ['webhook', 'global-secret'], ['connect', 'global-secret'], ['restart', 'global-secret'], ['logout', 'global-secret'], ['delete', 'global-secret']
+      ['webhook', 'global-secret'], ['create', 'global-secret'], ['webhook', 'global-secret'], ['connect', 'global-secret'], ['restart', 'global-secret'], ['logout', 'global-secret'], ['delete', 'global-secret']
     ]);
-    assert.equal(calls[2][2], 'Teste');
-    assert.equal(calls[2][3], 'test-webhook-secret-123');
-    assert.equal(calls[4][2], 'Nova');
-    assert.deepEqual(calls[3][2], { instanceName: 'Nova', integration: 'WHATSAPP-BAILEYS', qrcode: true });
+    assert.equal(calls[0][2], 'Teste');
+    assert.equal(calls[0][3], 'test-webhook-secret-123');
+    assert.equal(calls[2][2], 'Nova');
+    assert.deepEqual(calls[1][2], { instanceName: 'Nova', integration: 'WHATSAPP-BAILEYS', qrcode: true });
   } finally { await app.close(); state.close(); await rm(dir, { recursive: true, force: true }); }
 });
 

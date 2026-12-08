@@ -73,6 +73,19 @@ export function registerAdmin(app, config, options) {
       if (!config.active) throw configError(503, 'configuration_unavailable');
       return { companies: config.active.companies.map(({ instance, displayName, enabled }) => ({ instance, displayName, enabled })) };
     });
+    admin.get('/api/metrics', async request => {
+      const days = request.query.days ?? '7';
+      if (!['7', '30'].includes(days)) throw configError(400, 'invalid_metrics_period');
+      if (!config.active) throw configError(503, 'configuration_unavailable');
+      const metrics = new Map(state.deliveryMetrics(now() - Number(days) * 86_400_000)
+        .map(row => [row.instance, row]));
+      const companies = config.active.companies.map(({ instance, displayName, enabled }) => {
+        const { completed, failed, uncertain, lastSentAt } = metrics.get(instance)
+          ?? { completed: 0, failed: 0, uncertain: 0, lastSentAt: null };
+        return { instance, displayName, enabled, completed, failed, uncertain, lastSentAt };
+      });
+      return { companies };
+    });
     const getCompany = instance => {
       if (!config.active) throw configError(503, 'configuration_unavailable');
       const company = config.active.companies.find(item => item.instance === instance);
@@ -88,13 +101,21 @@ export function registerAdmin(app, config, options) {
         throw configError(503, 'evolution_unavailable');
       }
     };
-    admin.get('/api/evolution/instances', async () => evolutionAdminCall(async key => {
-      const result = await evolution.instances(key);
-      return { instances: evolutionInstancesResponse(result) };
-    }));
+    const projectInstances = async key => {
+      const instances = evolutionInstancesResponse(await evolution.instances(key));
+      const linked = new Set(config.active?.companies.map(company => company.instance));
+      return instances.filter(({ name, id }) => linked.has(name) || state.ownsEvolutionInstance(name, id));
+    };
+    const instanceAction = (name, operation) => evolutionAdminCall(async key => {
+      const instance = (await projectInstances(key)).find(item => item.name === name);
+      if (!instance) throw configError(404, 'evolution_instance_not_found');
+      return operation(key, instance);
+    });
+    admin.get('/api/evolution/instances', async () => evolutionAdminCall(async key => ({
+      instances: await projectInstances(key)
+    })));
     admin.post('/api/evolution/webhooks/configure', async () => evolutionAdminCall(async key => {
-      const result = await evolution.instances(key);
-      const instances = evolutionInstancesResponse(result);
+      const instances = await projectInstances(key);
       const failures = [];
       let configured = 0;
       for (const instance of instances) {
@@ -111,25 +132,31 @@ export function registerAdmin(app, config, options) {
       const instance = validateEvolutionCreate(request.body);
       if (!instance) throw configError(422, 'invalid_evolution_instance');
       const result = await evolution.createInstance(instance, key);
+      const name = instance.instanceName;
+      const [created] = evolutionInstancesResponse([result]);
+      const id = created?.id || evolutionInstancesResponse(await evolution.instances(key)).find(item => item.name === name)?.id;
+      if (!id) throw configError(503, 'evolution_unavailable');
+      state.rememberEvolutionInstance(name, id);
       let webhookConfigured = true;
       try { await evolution.setWebhook(instance.instanceName, key, webhookSecret); }
       catch { webhookConfigured = false; }
       return { ...evolutionQrResponse(result), name: instance.instanceName, webhookConfigured };
     }));
-    admin.post('/api/evolution/instances/:instance/connect', async request => evolutionAdminCall(async key => {
+    admin.post('/api/evolution/instances/:instance/connect', async request => instanceAction(request.params.instance, async key => {
       const result = await evolution.connect(request.params.instance, key);
       return evolutionQrResponse(result);
     }));
-    admin.post('/api/evolution/instances/:instance/restart', async request => evolutionAdminCall(async key => {
+    admin.post('/api/evolution/instances/:instance/restart', async request => instanceAction(request.params.instance, async key => {
       await evolution.restart(request.params.instance, key);
       return { status: 'restarted' };
     }));
-    admin.post('/api/evolution/instances/:instance/logout', async request => evolutionAdminCall(async key => {
+    admin.post('/api/evolution/instances/:instance/logout', async request => instanceAction(request.params.instance, async key => {
       await evolution.logout(request.params.instance, key);
       return { status: 'disconnected' };
     }));
-    admin.delete('/api/evolution/instances/:instance', async request => evolutionAdminCall(async key => {
+    admin.delete('/api/evolution/instances/:instance', async request => instanceAction(request.params.instance, async (key, instance) => {
       await evolution.deleteInstance(request.params.instance, key);
+      state.forgetEvolutionInstance(instance.name, instance.id);
       return { status: 'deleted' };
     }));
     const evolutionCall = async (instance, operation) => {

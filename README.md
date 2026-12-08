@@ -113,11 +113,13 @@ Para homologação, usar `central.<IP-PUBLICO-DA-VPS>.nip.io`. O nip.io resolve 
 
 Após o deploy e a configuração do proxy, validar login, edição, prévia, persistência após recriação e ausência de acesso público a `/metrics`, `/health/live` e `/webhooks/evolution`. Referência do serviço DNS: [nip.io](https://nip.io/).
 
-A instância da Evolution também pode ser alterada no editor de cada distribuidora. Use o nome exato de uma instância existente (letras, números, hífen e sublinhado), sem reutilizar a instância de outra distribuidora. O painel não cria instâncias na Evolution nem configura seus webhooks. Após salvar, o roteamento passa a usar a nova instância; eventos e intervalos anteriores permanecem vinculados à instância antiga, sem migração ou reenvio automático.
+A instância da Evolution pode ser alterada no editor de cada distribuidora. Escolha uma instância do projeto que esteja disponível no seletor. Após salvar, o roteamento passa a usar a nova instância e os eventos e intervalos anteriores permanecem vinculados à instância antiga, sem migração ou reenvio automático.
 
 O envio usa `EVOLUTION_API_KEY` automaticamente para todas as distribuidoras. Configurações privadas que já tenham um token próprio continuam usando-o enquanto a instância não mudar; ao vincular outra instância pelo painel, o token anterior é removido e o envio passa a usar a chave global. Tokens próprios não são mais solicitados no cadastro de distribuidoras.
 
-A aba **Evolution** lista os dados de cada instância e permite criar instâncias Baileys, solicitar QR Code, reiniciar, desconectar e excluir. Os tokens retornados pela Evolution são exibidos em campos mascarados, com opção de revelar e copiar. As chamadas usam a chave global somente no servidor; o token da instância nunca é registrado em logs. A API Evolution 2.4 usada nesta instalação permite definir o token ao criar, mas não oferece endpoint para trocá-lo em uma instância existente. A exclusão desconecta a sessão e pode exigir nova leitura de QR Code e reconfiguração do webhook.
+A aba **Evolution** e o seletor de instâncias exibem as instâncias vinculadas a distribuidoras, inclusive desativadas, e as criadas pela Central a partir desta versão. A Central guarda o identificador das novas instâncias no SQLite, mesmo antes de vinculá-las a uma distribuidora. A configuração de webhooks em lote segue a mesma regra.
+
+A aba permite criar instâncias Baileys, solicitar QR Code, reiniciar, desconectar e excluir. Os tokens retornados pela Evolution são exibidos em campos mascarados, com opção de revelar e copiar. As chamadas usam a chave global somente no servidor; o token da instância nunca é registrado em logs. A API Evolution 2.4 usada nesta instalação permite definir o token ao criar, mas não oferece endpoint para trocá-lo em uma instância existente. A exclusão desconecta a sessão e pode exigir nova leitura de QR Code e reconfiguração do webhook.
 
 ## Formatos de mensagem
 

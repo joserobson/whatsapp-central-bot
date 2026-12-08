@@ -14,6 +14,9 @@ export function createState(path) {
   CREATE TABLE IF NOT EXISTS cooldowns (
     instance TEXT NOT NULL, contact TEXT NOT NULL, sent_at INTEGER NOT NULL,
     PRIMARY KEY (instance, contact)
+  );
+  CREATE TABLE IF NOT EXISTS evolution_instances (
+    name TEXT PRIMARY KEY, evolution_id TEXT NOT NULL
   );`);
   if (!db.pragma('table_info(events)').some(column => column.name === 'selection_id')) db.exec('ALTER TABLE events ADD COLUMN selection_id TEXT');
   if (!db.pragma('table_info(events)').some(column => column.name === 'delivery_plan')) db.exec('ALTER TABLE events ADD COLUMN delivery_plan TEXT');
@@ -40,7 +43,27 @@ export function createState(path) {
     processing.run(now, event.instance, event.message_id);
     return { ...event, attempts: event.attempts + 1 };
   });
+  const deliveryMetrics = db.prepare(`
+    SELECT instance,
+      COUNT(*) FILTER (WHERE status = 'sent' AND updated_at >= ?) AS completed,
+      COUNT(*) FILTER (WHERE status = 'dead' AND updated_at >= ?) AS failed,
+      COUNT(*) FILTER (WHERE status = 'ambiguous' AND updated_at >= ?) AS uncertain,
+      MAX(updated_at) FILTER (WHERE status = 'sent') AS lastSentAt
+    FROM events
+    WHERE selection_id IS NULL AND status IN ('sent', 'dead', 'ambiguous')
+    GROUP BY instance
+  `);
   return {
+    deliveryMetrics(since) { return deliveryMetrics.all(since, since, since); },
+    rememberEvolutionInstance(name, id) {
+      db.prepare('INSERT OR REPLACE INTO evolution_instances (name, evolution_id) VALUES (?, ?)').run(name, id);
+    },
+    ownsEvolutionInstance(name, id) {
+      return Boolean(id && db.prepare('SELECT 1 FROM evolution_instances WHERE name = ? AND evolution_id = ?').get(name, id));
+    },
+    forgetEvolutionInstance(name, id) {
+      db.prepare('DELETE FROM evolution_instances WHERE name = ? AND evolution_id = ?').run(name, id);
+    },
     enqueue(event) { const now = Date.now(); return insert.run(event.instance, event.messageId, event.contact, now, now, now, event.selectionId ?? null).changes === 1; },
     discard(event, now) { skipped.run(now, event.instance, event.message_id); },
     plan(event, deliveries) { db.prepare('UPDATE events SET delivery_plan = ? WHERE instance = ? AND message_id = ?').run(JSON.stringify(deliveries), event.instance, event.message_id); },

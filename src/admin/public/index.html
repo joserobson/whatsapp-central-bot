@@ -15,7 +15,7 @@
       <form id="login-form"><label for="username">Usuário</label><input id="username" autocomplete="username" required maxlength="100"><label for="password">Senha</label><input id="password" type="password" autocomplete="current-password" required maxlength="256"><button type="submit">Entrar</button></form>
     </section>
     <div id="workspace" hidden>
-      <nav class="tabs" role="tablist" aria-label="Áreas administrativas"><button id="service-tab" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="service-view">Atendimento</button><button id="evolution-tab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="evolution-view">Evolution</button></nav>
+      <nav class="tabs" role="tablist" aria-label="Áreas administrativas"><button id="service-tab" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="service-view">Atendimento</button><button id="evolution-tab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="evolution-view">Evolution</button><button id="metrics-tab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="metrics-view">Métricas</button></nav>
       <section id="service-view" role="tabpanel" aria-labelledby="service-tab">
       <p class="eyebrow">CONFIGURAÇÃO DO ATENDIMENTO</p><h1>Mensagens e representantes</h1><p class="intro">Personalize a resposta de cada distribuidora e confira como ela será enviada.</p>
       <div class="toolbar card"><div><label for="company">Distribuidora</label><select id="company"></select><p id="company-status" role="status"></p><button id="toggle-company" class="secondary" type="button">Desativar distribuidora</button></div><button id="reload" class="secondary">Recarregar versão salva</button></div>
@@ -48,6 +48,22 @@
         <div class="evolution-list-heading"><h2>Instâncias existentes</h2><div class="actions"><button id="configure-evolution-webhooks" type="button" class="secondary">Configurar webhook em todas</button><button id="refresh-evolution" type="button" class="secondary">Atualizar lista</button></div></div>
         <div id="evolution-instances" class="evolution-instance-list" aria-live="polite"></div>
         <p id="evolution-page-status" role="status" aria-live="polite"></p>
+      </section>
+      <section id="metrics-view" role="tabpanel" aria-labelledby="metrics-tab" hidden>
+        <h1>Métricas de envio</h1>
+        <p class="intro">Cada resposta automática inicial conta uma vez, mesmo quando é enviada em várias mensagens.</p>
+        <div class="card">
+          <label for="metrics-period">Período</label>
+          <select id="metrics-period"><option value="7">Últimos 7 dias</option><option value="30">Últimos 30 dias</option></select>
+          <p id="metrics-status" role="status"></p>
+          <div class="metrics-table" id="metrics-results" hidden>
+            <table>
+              <thead><tr><th scope="col">Distribuidora</th><th scope="col">Concluídas</th><th scope="col">Falhas definitivas</th><th scope="col">Resultado incerto</th><th scope="col">Último envio registrado</th></tr></thead>
+              <tbody id="metrics-rows"></tbody>
+            </table>
+          </div>
+        </div>
+        <p class="note">A tela usa o histórico ainda disponível para a instância atual de cada distribuidora.</p>
       </section>
     </div>
     <p id="status" role="status" aria-live="polite"></p>
